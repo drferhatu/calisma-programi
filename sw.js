@@ -1,6 +1,6 @@
 // Önce ağdan dener (güncel sürüm), ağ yoksa önbellekten açar.
-const CACHE = 'calisma-v1';
-const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const CACHE = 'calisma-v2';
+const FILES = ['./', 'index.html', 'firebase-config.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -10,6 +10,9 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  const u = new URL(e.request.url);
+  // Yalnızca kendi dosyalarımız ve Firebase kütüphanesi; veritabanı trafiğine dokunma.
+  if (u.origin !== location.origin && u.hostname !== 'www.gstatic.com') return;
   e.respondWith(
     fetch(e.request).then(r => {
       const copy = r.clone();

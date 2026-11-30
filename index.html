@@ -139,6 +139,7 @@ input[type=number],input[type=text],input[type=time],select{width:100%;min-heigh
 <body>
 <main id="app"></main>
 <nav class="tabs" id="tabs"></nav>
+<script src="firebase-config.js"></script>
 <script>
 'use strict';
 /* ---------- sabit veriler ---------- */
@@ -220,7 +221,7 @@ const sTitle=s=>s.kind==='read'?`Kitap okuma · ${s.target} dk`:s.kind==='rev'?s
   s.subj?`${SUBJ[s.subj].n} · ${s.target} soru`:'Esnek ders bloğu';
 const sColor=s=>s.kind==='read'?'#e0a100':s.kind==='rev'?'#475569':s.subj?SUBJ[s.subj].c:'var(--line)';
 const L=(date,sid)=>(S.log[date]||{})[sid]||{};
-function setL(date,sid,patch){(S.log[date]??={})[sid]={...L(date,sid),...patch};save()}
+function setL(date,sid,patch){(S.log[date]??={})[sid]={...L(date,sid),...patch};save();push(`log.${date}.${sid}`,S.log[date][sid])}
 function dayStats(date){
   const ss=sessions(date);let done=0,q=0,read=0,fixedAll=true;
   for(const s of ss){if(s.extra)continue;const e=L(date,s.id);if(e.done)done++;else if(s.fixed)fixedAll=false;
@@ -238,14 +239,14 @@ function suggest(date){
   else{const t=weekSubj(monday(date));ids=['fiz','kim','biy','tar','cog','tde'].sort((a,b)=>(t[a]?.n||0)-(t[b]?.n||0)).slice(0,3)}
   if(!ids.includes('par'))ids.push('par');return ids;
 }
-function assign(date,sid,subj){(S.plan[date]??={})[sid]=subj;save()}
-function unassign(date,sid){if(S.plan[date]){delete S.plan[date][sid];save()}}
+function assign(date,sid,subj){(S.plan[date]??={})[sid]=subj;save();push('plan.'+date,S.plan[date])}
+function unassign(date,sid){if(S.plan[date]){delete S.plan[date][sid];save();push('plan.'+date,S.plan[date])}}
 function autoFill(mon){let c=0;for(let i=0;i<7;i++){const d=addD(mon,i),want=[1,1,1,1,0,2,1][i];
   for(let k=0;k<4;k++){const used=Object.values(S.plan[d]||{});if(used.length>=want)break;
     const s=sessions(d).find(x=>x.flex&&!x.subj),pick=suggest(d).find(x=>!used.includes(x));
     if(!s||!pick)break;assign(d,s.id,pick);c++}}return c}
 function clearFlex(mon){let c=0;for(let i=0;i<7;i++){const d=addD(mon,i);
-  for(const sid of Object.keys(S.plan[d]||{})){const e=L(d,sid);if(e.done||e.n)continue;delete S.plan[d][sid];c++}}save();return c}
+  for(const sid of Object.keys(S.plan[d]||{})){const e=L(d,sid);if(e.done||e.n)continue;delete S.plan[d][sid];c++;push('plan.'+d,S.plan[d])}}save();return c}
 
 /* ---------- görünümler ---------- */
 const $=id=>document.getElementById(id);
@@ -264,7 +265,7 @@ function vToday(){
   const d=UI.date,ss=sessions(d),st=dayStats(d),isT=d===today();
   if(UI.open===undefined){const f=ss.find(s=>!s.extra&&!L(d,s.id).done);UI.open=f?f.id:null}
   const lessons=TT[dow(d)];
-  const head=`<div class="top"><div class="grow"><div class="mute small">${isT?'Bugün · ':''}${DAYS[dow(d)]}</div><h1>${nice(d)}</h1></div>
+  const head=`<div class="top"><div class="grow"><div class="mute small">${isT?'Bugün · ':''}${DAYS[dow(d)]}${DEV.ro?' · izleme modu':''}</div><h1>${nice(d)}</h1></div>
     <div class="datenav"><button class="iconbtn" data-act="day" data-n="-1" aria-label="Önceki gün">‹</button>
     ${isT?'':'<button class="btn" data-act="day" data-n="0">Bugün</button>'}
     <button class="iconbtn" data-act="day" data-n="1" aria-label="Sonraki gün">›</button></div></div>`;
@@ -381,6 +382,7 @@ function vSettings(){
     <div style="font-weight:700;margin-top:12px">Cumartesi</div>${tm('sat.math','Matematik')}${[0,1,2,3].map(i=>tm('sat.f.'+i,`${i+1}. ders bloğu`)).join('')}${tm('sat.read','Kitap okuma')}
     <div style="font-weight:700;margin-top:16px">Pazar</div>${[0,1,2,3].map(i=>tm('sun.f.'+i,`${i+1}. ders bloğu`)).join('')}${tm('sun.prep','Ödev kontrolü ve plan')}${tm('sun.read','Kitap okuma')}
     <div class="mute small" style="margin-top:10px">Saatleri değiştirdiyseniz takvim hatırlatmalarını yeniden ekleyin; eskilerini Takvim uygulamasından silin.</div></div>
+    ${syncCard()}
     <h2>Hatırlatmalar</h2><div class="card"><div class="mute small">Seans saatlerini telefonun takvimine ekler; her seanstan 5 dakika önce bildirim gelir. Dosyayı açıp “Tümünü Ekle”ye dokunun. Aynı dosyayı veli telefonuna da ekleyebilirsiniz.</div>
     <button class="btn primary" style="margin-top:12px" data-act="ics">Takvime ekle (.ics)</button></div>
     <h2>Ana ekrana ekleme</h2><div class="card mute small">Safari’de Paylaş düğmesine, sonra “Ana Ekrana Ekle”ye dokunun. Uygulama tam ekran açılır ve internet olmadan da çalışır.</div>
@@ -407,14 +409,75 @@ function toast(m,undo){document.querySelectorAll('.toast').forEach(x=>x.remove()
   if(undo){const b=document.createElement('button');b.textContent='Geri al';b.dataset.act='undodone';b.dataset.sid=undo.sid;b.dataset.date=undo.date;t.appendChild(b)}
   document.body.appendChild(t);setTimeout(()=>t.remove(),undo?6000:2200)}
 
+/* ---------- cihazlar arası eşitleme (Firebase Firestore) ---------- */
+const DKEY='mmu-calisma-cihaz';
+let DEV={code:'',ro:false};try{DEV={...DEV,...JSON.parse(localStorage.getItem(DKEY)||'{}')}}catch(e){}
+const saveDev=()=>{try{localStorage.setItem(DKEY,JSON.stringify(DEV))}catch(e){}};
+const SYNC={state:'off',ready:false,q:{},timer:null,at:null,err:'',fs:null,db:null,ref:null,unsub:null};
+const clone=o=>JSON.parse(JSON.stringify(o));
+function push(path,val){if(SYNC.state==='off'||DEV.ro)return;SYNC.q[path]=val===undefined?undefined:clone(val);clearTimeout(SYNC.timer);SYNC.timer=setTimeout(flush,500)}
+const pushSettings=()=>push('settings',S.settings);
+const pushAll=()=>{push('settings',S.settings);push('plan',S.plan);push('log',S.log)};
+async function flush(){
+  if(!SYNC.ready||!Object.keys(SYNC.q).length)return;const q=SYNC.q,F=SYNC.fs;SYNC.q={};
+  const data={updatedAt:F.serverTimestamp()};for(const k in q)data[k]=q[k]===undefined?F.deleteField():q[k];
+  try{await F.updateDoc(SYNC.ref,data)}catch(e){SYNC.q={...q,...SYNC.q};SYNC.state='error';SYNC.err=e.code||String(e);if(UI.view==='settings')render()}
+}
+function adopt(data){
+  S={settings:{...DEF,...(data.settings||{})},plan:data.plan||{},log:data.log||{}};fixTimes();save();SYNC.at=new Date();
+  if(!document.activeElement?.matches('input,select'))render();
+}
+function stopSync(){if(SYNC.unsub)SYNC.unsub();SYNC.unsub=null;SYNC.ready=false;SYNC.ref=null;SYNC.state='off';SYNC.err=''}
+async function startSync(){
+  stopSync();if(!window.FIREBASE_CONFIG||DEV.code.length<16)return;
+  SYNC.state='connecting';
+  try{
+    const V='https://www.gstatic.com/firebasejs/10.12.2/';
+    const[A,F]=await Promise.all([import(V+'firebase-app.js'),import(V+'firebase-firestore.js')]);
+    const app=A.getApps().length?A.getApp():A.initializeApp(window.FIREBASE_CONFIG);
+    SYNC.db??=F.initializeFirestore(app,{ignoreUndefinedProperties:true,localCache:F.persistentLocalCache()});
+    SYNC.fs=F;const ref=SYNC.ref=F.doc(SYNC.db,'families',DEV.code);
+    SYNC.unsub=F.onSnapshot(ref,{includeMetadataChanges:true},async snap=>{
+      if(ref!==SYNC.ref)return;
+      if(!snap.exists()){
+        if(snap.metadata.fromCache)return;
+        if(DEV.ro){SYNC.state='notfound';if(UI.view==='settings')render();return}
+        await F.setDoc(ref,{settings:clone(S.settings),plan:clone(S.plan),log:clone(S.log),updatedAt:F.serverTimestamp()});
+        SYNC.q={};SYNC.ready=true;SYNC.state='on';SYNC.at=new Date();if(UI.view==='settings')render();return}
+      if(snap.metadata.hasPendingWrites)return;
+      const first=!SYNC.ready;SYNC.ready=true;SYNC.state='on';adopt(snap.data());
+      if(first){flush();if(UI.view==='settings'&&document.activeElement?.matches('input,select'))render()}
+    },e=>{SYNC.state='error';SYNC.err=e.code||String(e);if(UI.view==='settings')render()});
+  }catch(e){SYNC.state='error';SYNC.err=e.code||e.message||String(e)}
+  if(UI.view==='settings')render();
+}
+function syncText(){
+  if(!window.FIREBASE_CONFIG)return'Eşitleme henüz kurulmadı.';
+  if(DEV.code.length<16)return'Kapalı — aile kodu girilmedi.';
+  if(SYNC.state==='notfound')return'Bu kodla kayıt bulunamadı. Kodu kontrol edin.';
+  if(SYNC.state==='error')return SYNC.err==='permission-denied'?'Veritabanı kuralları izin vermiyor.':'Bağlantı hatası: '+SYNC.err;
+  if(SYNC.state==='on'&&SYNC.ready)return'Bağlı'+(SYNC.at?` · son güncelleme ${pad(SYNC.at.getHours())}:${pad(SYNC.at.getMinutes())}`:'');
+  return'Bağlanıyor…';
+}
+function syncCard(){
+  if(!window.FIREBASE_CONFIG)return`<h2>Cihazlar arası eşitleme</h2><div class="card mute small">Eşitleme henüz kurulmadı.</div>`;
+  return`<h2>Cihazlar arası eşitleme</h2><div class="card"><div class="mute small">Aynı aile kodunu giren cihazlar aynı kayıtları görür. Kodu önce öğrencinin cihazında üretin, sonra diğer cihazlara yapıştırın; koda sahip olan herkes kayıtları görebilir.</div>
+    <div class="field"><label for="d_code">Aile kodu</label><input id="d_code" type="text" data-dev="code" value="${esc(DEV.code)}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Kodu yapıştırın"></div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn" data-act="gencode">Yeni kod üret</button>${DEV.code?'<button class="btn" data-act="copycode">Kodu kopyala</button>':''}</div>
+    <label class="row" style="margin-top:14px;min-height:44px"><input type="checkbox" data-dev="ro" ${DEV.ro?'checked':''} style="width:22px;height:22px"> Bu cihaz yalnızca izlesin (veli)</label>
+    <div class="small" style="margin-top:8px;font-weight:600">${esc(syncText())}</div></div>`;
+}
+const MUT=new Set(['step','setv','ck','done','undodone','undo','assign','unassign','zone','autofill','clearflex']);
+
 /* ---------- olaylar ---------- */
 let dragEndAt=-1e9;
 document.addEventListener('click',ev=>{
   if(performance.now()-dragEndAt<120)return;
   const pick=ev.target.closest('.palette [data-chip]');
-  if(pick){UI.sel=UI.sel===pick.dataset.chip?null:pick.dataset.chip;return render()}
+  if(pick){if(DEV.ro)return;UI.sel=UI.sel===pick.dataset.chip?null:pick.dataset.chip;return render()}
   const el=ev.target.closest('[data-act]');if(!el)return;
   const a=el.dataset.act,sid=el.dataset.sid,d=UI.date;
+  if(DEV.ro&&MUT.has(a)){toast('Bu cihaz izleme modunda');return}
   if(a==='tab'){UI.view=el.dataset.v;UI.sel=null;UI.open=undefined;window.scrollTo(0,0)}
   else if(a==='day'){const n=+el.dataset.n;UI.date=n?addD(d,n):today();UI.open=undefined}
   else if(a==='wk'){const n=+el.dataset.n;UI.week=n?addD(UI.week,7*n):monday(today())}
@@ -426,26 +489,31 @@ document.addEventListener('click',ev=>{
   else if(a==='done'){setL(d,sid,{done:true});const nx=sessions(d).find(s=>!s.extra&&!L(d,s.id).done);UI.open=nx?nx.id:null;
     toast(nx?'Tamamlandı.':'Bugünün programı tamam!',{sid,date:d})}
   else if(a==='undodone'){setL(el.dataset.date,sid,{done:false});UI.date=el.dataset.date;UI.view='today';UI.open=sid;el.parentNode.remove()}
-  else if(a==='undo'){delete S.log[d][sid];save()}
+  else if(a==='undo'){delete S.log[d][sid];save();push(`log.${d}.${sid}`,undefined)}
   else if(a==='assign'){assign(d,sid,el.dataset.subj)}
   else if(a==='unassign'){ev.stopPropagation();unassign(el.dataset.date,sid)}
   else if(a==='zone'){if(!UI.sel)return;assign(el.dataset.date,sid,UI.sel);UI.sel=null}
   else if(a==='clearflex'){const c=clearFlex(UI.week);toast(c?`${c} ders kaldırıldı`:'Silinecek esnek ders yok')}
   else if(a==='autofill'){const c=autoFill(UI.week);toast(c?`${c} blok dolduruldu`:'Boş esnek blok yok')}
+  else if(a==='gencode'){if(DEV.code&&!confirm('Yeni kod üretilirse bu cihaz eski koddaki kayıtlardan ayrılır. Devam edilsin mi?'))return;
+    const al='abcdefghjkmnpqrstuvwxyz23456789',r=crypto.getRandomValues(new Uint8Array(20));DEV.code=[...r].map(x=>al[x%al.length]).join('');DEV.ro=false;saveDev();startSync()}
+  else if(a==='copycode'){navigator.clipboard?.writeText(DEV.code).then(()=>toast('Kod kopyalandı'),()=>toast('Kopyalanamadı; kodu elle seçin'));return}
   else if(a==='ics'){download('calisma-programi.ics',makeICS(),'text/calendar');return}
   else if(a==='export'){download(`calisma-yedek-${today()}.json`,JSON.stringify(S),'application/json');return}
   render();
 });
 document.addEventListener('change',ev=>{
   const el=ev.target;
+  if(el.dataset.dev){if(el.dataset.dev==='ro')DEV.ro=el.checked;else DEV.code=el.value.trim();saveDev();startSync();render();return}
+  if(DEV.ro){toast('Bu cihaz izleme modunda');render();return}
   if(el.id==='imp'){const f=el.files[0];if(!f)return;f.text().then(tx=>{try{const o=JSON.parse(tx);if(!o.log||!o.settings)throw 0;
     if(!confirm('Bu cihazdaki kayıtların yerine yedek yüklensin mi?'))return;
-    S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log};fixTimes();save();render();toast('Yedek yüklendi')}catch(e){toast('Bu dosya geçerli bir yedek değil')}});return}
+    S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log};fixTimes();save();pushAll();render();toast('Yedek yüklendi')}catch(e){toast('Bu dosya geçerli bir yedek değil')}});return}
   if(el.dataset.time){if(!/^\d\d:\d\d$/.test(el.value)){render();return}const[d,k,i]=el.dataset.time.split('.');
-    if(i===undefined)S.settings.times[d][k]=el.value;else S.settings.times[d][k][i]=el.value;save();return}
-  if(el.dataset.set){const k=el.dataset.set;S.settings[k]=el.type==='number'?Math.max(0,+el.value||0):el.value.trim();save();return}
+    if(i===undefined)S.settings.times[d][k]=el.value;else S.settings.times[d][k][i]=el.value;save();pushSettings();return}
+  if(el.dataset.set){const k=el.dataset.set;S.settings[k]=el.type==='number'?Math.max(0,+el.value||0):el.value.trim();save();pushSettings();return}
   const k=el.dataset.inp;if(!k)return;
-  if(k==='book'){S.settings.book=el.value.trim();save();return}
+  if(k==='book'){S.settings.book=el.value.trim();save();pushSettings();return}
   const v=el.type==='number'?(el.value===''?undefined:Math.max(0,+el.value)):el.value;
   setL(UI.date,el.dataset.sid,{[k]:v});
 });
@@ -453,7 +521,7 @@ document.addEventListener('change',ev=>{
 /* sürükle-bırak (dokunmatik + fare) */
 let drag=null;
 document.addEventListener('pointerdown',ev=>{
-  if(UI.view!=='week')return;const c=ev.target.closest('[data-chip]');if(!c||ev.target.closest('.x'))return;
+  if(UI.view!=='week'||DEV.ro)return;const c=ev.target.closest('[data-chip]');if(!c||ev.target.closest('.x'))return;
   drag={id:c.dataset.chip,from:c.dataset.from||null,x:ev.clientX,y:ev.clientY,el:null};
 });
 document.addEventListener('pointermove',ev=>{
@@ -479,8 +547,8 @@ function endDrag(ev,cancel){
 document.addEventListener('pointerup',ev=>endDrag(ev,false));
 document.addEventListener('pointercancel',ev=>endDrag(ev,true));
 
-render();
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&UI.view==='today'&&!document.activeElement?.matches('input,select'))render()});
+render();startSync();
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();if(!document.hidden&&UI.view==='today'&&!document.activeElement?.matches('input,select'))render()});
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
