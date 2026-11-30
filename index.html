@@ -55,6 +55,12 @@ nav.tabs button{flex:1;max-width:160px;display:flex;flex-direction:column;align-
   padding:6px 4px;border-radius:12px;color:var(--mute);font-size:12px;font-weight:600}
 nav.tabs button svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 nav.tabs button.on{color:var(--accent)}
+nav.tabs button{position:relative}
+.badge{position:absolute;top:0;left:calc(50% + 6px);background:#e11d48;color:#fff;border-radius:999px;font-size:11px;min-width:18px;height:18px;line-height:18px;padding:0 5px}
+.note{padding:8px 12px;border-radius:12px;background:var(--bg);margin-top:8px}
+.note.mine{background:color-mix(in srgb,var(--accent) 10%,var(--card))}
+.note .x{width:28px;height:28px;border-radius:50%;background:var(--soft);font-size:13px;flex:none}
+.ntext{white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* header */
 .top{display:flex;align-items:center;gap:12px;margin-bottom:14px}
@@ -194,8 +200,8 @@ const DEF={mathTarget:20,flexTarget:15,readMin:30,friReadMin:90,name:'Muhammed M
   times:{sat:{math:'10:30',f:['11:20','14:00','15:00','16:00'],read:'21:00'},sun:{f:['11:00','14:00','15:00','16:00'],prep:'17:00',read:'21:00'}}};
 const fixTimes=()=>{const c=JSON.parse(JSON.stringify(DEF.times)),t=S.settings.times||{};
   for(const d of ['sat','sun']){const o=t[d]||{};for(const k in c[d]){if(k==='f')c[d].f=c[d].f.map((x,i)=>(o.f||[])[i]||x);else if(o[k])c[d][k]=o[k]}}S.settings.times=c};
-let S={settings:{...DEF},plan:{},log:{}};fixTimes();
-try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log||{}};if(S.settings.name==='Mustafa')S.settings.name=DEF.name;fixTimes()}}catch(e){}
+let S={settings:{...DEF},plan:{},log:{},notes:{}};fixTimes();
+try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log||{},notes:o.notes||{}};if(S.settings.name==='Mustafa')S.settings.name=DEF.name;fixTimes()}}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const UI={view:'today',date:today(),week:monday(today()),open:undefined,sel:null};
 
@@ -256,8 +262,9 @@ const ICON={today:'<path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/>',
   settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>'};
 const TABS=[['today','Bugün'],['week','Hafta'],['stats','Gelişim'],['settings','Ayarlar']];
 function render(){
-  $('tabs').innerHTML=TABS.map(([k,n])=>`<button data-act="tab" data-v="${k}" class="${UI.view===k?'on':''}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${n}</button>`).join('');
-  $('app').innerHTML={today:vToday,week:vWeek,stats:vStats,settings:vSettings}[UI.view]();
+  const html={today:vToday,week:vWeek,stats:vStats,settings:vSettings}[UI.view](),nu=unread().length;
+  $('tabs').innerHTML=TABS.map(([k,n])=>`<button data-act="tab" data-v="${k}" class="${UI.view===k?'on':''}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${n}${k==='today'&&nu?`<span class="badge">${nu}</span>`:''}</button>`).join('');
+  $('app').innerHTML=html;
 }
 const chip=(id,extra='',inner='')=>`<span class="chip ${extra}" style="--c:${SUBJ[id].c}" data-chip="${id}">${SUBJ[id].n}${inner}</span>`;
 
@@ -278,7 +285,7 @@ function vToday(){
   const side=`<div class="card"><div style="font-weight:700">Okulda bugün</div>
     ${lessons.length?`<div class="checks">${lessons.map(l=>`<div class="row small"><span class="dot" style="--c:${l.id?SUBJ[l.id].c:'var(--line)'}"></span>${l.n}</div>`).join('')}</div>`:'<div class="mute small" style="margin-top:6px">Hafta sonu, okul yok.</div>'}
     ${dow(d)<=3||dow(d)===6?`<div style="font-weight:700;margin-top:16px">Yarın</div><div class="mute small" style="margin-top:4px">${TT[(dow(d)+1)%7].map(l=>l.n).join(' · ')}</div>`:''}</div>`;
-  return head+`<div class="today-grid"><div>${hero}${ss.map(s=>sessCard(d,s)).join('')}</div>${side}</div>`;
+  return head+`<div class="today-grid"><div>${hero}${notesCard(d)}${ss.map(s=>sessCard(d,s)).join('')}</div>${side}</div>`;
 }
 function sessCard(d,s){
   const e=L(d,s.id),open=UI.open===s.id;
@@ -409,23 +416,44 @@ function toast(m,undo){document.querySelectorAll('.toast').forEach(x=>x.remove()
   if(undo){const b=document.createElement('button');b.textContent='Geri al';b.dataset.act='undodone';b.dataset.sid=undo.sid;b.dataset.date=undo.date;t.appendChild(b)}
   document.body.appendChild(t);setTimeout(()=>t.remove(),undo?6000:2200)}
 
+/* ---------- güne bağlı notlar ---------- */
+const WHO={ogr:()=>S.settings.name,baba:()=>'Baba',anne:()=>'Anne'};
+const whoName=k=>(WHO[k]||WHO.ogr)();
+function unread(){const out=[];for(const d in S.notes)for(const id in S.notes[d])if(S.notes[d][id].f!==DEV.who&&!DEV.read[id])out.push({d,id});return out}
+function notesCard(d){
+  const ns=Object.entries(S.notes[d]||{}).sort((a,b)=>a[1].t-b[1].t);
+  const fresh=new Set(unread().filter(u=>u.d===d).map(u=>u.id));
+  if(fresh.size){fresh.forEach(id=>DEV.read[id]=1);saveDev()}
+  const others=[...new Set(unread().map(u=>u.d))].sort();
+  const tm=t=>{const x=new Date(t);return `${pad(x.getHours())}:${pad(x.getMinutes())}`};
+  return `<div class="card" style="margin-bottom:12px"><div style="font-weight:700">Notlar</div>
+    ${others.length?`<div class="row small" style="flex-wrap:wrap;margin-top:8px"><span class="mute">Okunmamış not var:</span>${others.map(o=>`<button class="pill" style="color:var(--accent)" data-act="goto" data-date="${o}">${nice(o)} ›</button>`).join('')}</div>`:''}
+    ${ns.map(([id,n])=>`<div class="note ${n.f===DEV.who?'mine':''}"><div class="small mute">${esc(whoName(n.f))} · ${tm(n.t)}${fresh.has(id)?' · <b style="color:var(--accent)">yeni</b>':''}</div>
+      <div class="row"><div class="grow ntext">${esc(n.x)}</div>${n.f===DEV.who?`<button class="x" data-act="delnote" data-id="${id}" aria-label="Notu sil">✕</button>`:''}</div></div>`).join('')}
+    <div class="row" style="margin-top:10px"><input class="grow" id="noteInput" type="text" maxlength="500" enterkeyhint="send" placeholder="${esc(whoName(DEV.who))} olarak bu güne not yaz"><button class="btn primary" data-act="sendnote">Gönder</button></div></div>`;
+}
+
 /* ---------- cihazlar arası eşitleme (Firebase Firestore) ---------- */
 const DKEY='mmu-calisma-cihaz';
-let DEV={code:'',ro:false};try{DEV={...DEV,...JSON.parse(localStorage.getItem(DKEY)||'{}')}}catch(e){}
+let DEV={code:'',ro:false,who:'ogr',read:{}};try{DEV={...DEV,...JSON.parse(localStorage.getItem(DKEY)||'{}')}}catch(e){}
 const saveDev=()=>{try{localStorage.setItem(DKEY,JSON.stringify(DEV))}catch(e){}};
 const SYNC={state:'off',ready:false,q:{},timer:null,at:null,err:'',fs:null,db:null,ref:null,unsub:null};
 const clone=o=>JSON.parse(JSON.stringify(o));
-function push(path,val){if(SYNC.state==='off'||DEV.ro)return;SYNC.q[path]=val===undefined?undefined:clone(val);clearTimeout(SYNC.timer);SYNC.timer=setTimeout(flush,500)}
+function push(path,val,force){if(SYNC.state==='off'||(DEV.ro&&!force))return;SYNC.q[path]=val===undefined?undefined:clone(val);clearTimeout(SYNC.timer);SYNC.timer=setTimeout(flush,500)}
 const pushSettings=()=>push('settings',S.settings);
-const pushAll=()=>{push('settings',S.settings);push('plan',S.plan);push('log',S.log)};
+const pushAll=()=>{push('settings',S.settings);push('plan',S.plan);push('log',S.log);push('notes',S.notes)};
 async function flush(){
   if(!SYNC.ready||!Object.keys(SYNC.q).length)return;const q=SYNC.q,F=SYNC.fs;SYNC.q={};
   const data={updatedAt:F.serverTimestamp()};for(const k in q)data[k]=q[k]===undefined?F.deleteField():q[k];
   try{await F.updateDoc(SYNC.ref,data)}catch(e){SYNC.q={...q,...SYNC.q};SYNC.state='error';SYNC.err=e.code||String(e);if(UI.view==='settings')render()}
 }
 function adopt(data){
-  S={settings:{...DEF,...(data.settings||{})},plan:data.plan||{},log:data.log||{}};fixTimes();save();SYNC.at=new Date();
-  if(!document.activeElement?.matches('input,select'))render();
+  const n0=unread().length;
+  S={settings:{...DEF,...(data.settings||{})},plan:data.plan||{},log:data.log||{},notes:data.notes||{}};fixTimes();save();SYNC.at=new Date();
+  if(unread().length>n0)toast('Yeni not var');
+  const ae=document.activeElement;
+  if(ae?.id==='noteInput'){const v=ae.value;render();const n=$('noteInput');if(n){n.value=v;n.focus()}}
+  else if(!ae?.matches('input,select'))render();
 }
 function stopSync(){if(SYNC.unsub)SYNC.unsub();SYNC.unsub=null;SYNC.ready=false;SYNC.ref=null;SYNC.state='off';SYNC.err=''}
 async function startSync(){
@@ -442,7 +470,7 @@ async function startSync(){
       if(!snap.exists()){
         if(snap.metadata.fromCache)return;
         if(DEV.ro){SYNC.state='notfound';if(UI.view==='settings')render();return}
-        await F.setDoc(ref,{settings:clone(S.settings),plan:clone(S.plan),log:clone(S.log),updatedAt:F.serverTimestamp()});
+        await F.setDoc(ref,{settings:clone(S.settings),plan:clone(S.plan),log:clone(S.log),notes:clone(S.notes),updatedAt:F.serverTimestamp()});
         SYNC.q={};SYNC.ready=true;SYNC.state='on';SYNC.at=new Date();if(UI.view==='settings')render();return}
       if(snap.metadata.hasPendingWrites)return;
       const first=!SYNC.ready;SYNC.ready=true;SYNC.state='on';adopt(snap.data());
@@ -464,6 +492,7 @@ function syncCard(){
   return`<h2>Cihazlar arası eşitleme</h2><div class="card"><div class="mute small">Aynı aile kodunu giren cihazlar aynı kayıtları görür. Kodu önce öğrencinin cihazında üretin, sonra diğer cihazlara yapıştırın; koda sahip olan herkes kayıtları görebilir.</div>
     <div class="field"><label for="d_code">Aile kodu</label><input id="d_code" type="text" data-dev="code" value="${esc(DEV.code)}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Kodu yapıştırın"></div>
     <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn" data-act="gencode">Yeni kod üret</button>${DEV.code?'<button class="btn" data-act="copycode">Kodu kopyala</button>':''}</div>
+    <div class="field"><label for="d_who">Bu cihazı kullanan (notlarda görünür)</label><select id="d_who" data-dev="who">${[['ogr','Öğrenci'],['baba','Baba'],['anne','Anne']].map(([k,l])=>`<option value="${k}" ${DEV.who===k?'selected':''}>${l}</option>`).join('')}</select></div>
     <label class="row" style="margin-top:14px;min-height:44px"><input type="checkbox" data-dev="ro" ${DEV.ro?'checked':''} style="width:22px;height:22px"> Bu cihaz yalnızca izlesin (veli)</label>
     <div class="small" style="margin-top:8px;font-weight:600">${esc(syncText())}</div></div>`;
 }
@@ -495,6 +524,9 @@ document.addEventListener('click',ev=>{
   else if(a==='zone'){if(!UI.sel)return;assign(el.dataset.date,sid,UI.sel);UI.sel=null}
   else if(a==='clearflex'){const c=clearFlex(UI.week);toast(c?`${c} ders kaldırıldı`:'Silinecek esnek ders yok')}
   else if(a==='autofill'){const c=autoFill(UI.week);toast(c?`${c} blok dolduruldu`:'Boş esnek blok yok')}
+  else if(a==='sendnote'){const inp=$('noteInput'),x=inp.value.trim();if(!x)return;const id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    (S.notes[d]??={})[id]={f:DEV.who,x,t:Date.now()};save();push(`notes.${d}.${id}`,S.notes[d][id],true)}
+  else if(a==='delnote'){if(!confirm('Not silinsin mi?'))return;delete S.notes[d][el.dataset.id];save();push(`notes.${d}.${el.dataset.id}`,undefined,true)}
   else if(a==='gencode'){if(DEV.code&&!confirm('Yeni kod üretilirse bu cihaz eski koddaki kayıtlardan ayrılır. Devam edilsin mi?'))return;
     const al='abcdefghjkmnpqrstuvwxyz23456789',r=crypto.getRandomValues(new Uint8Array(20));DEV.code=[...r].map(x=>al[x%al.length]).join('');DEV.ro=false;saveDev();startSync()}
   else if(a==='copycode'){navigator.clipboard?.writeText(DEV.code).then(()=>toast('Kod kopyalandı'),()=>toast('Kopyalanamadı; kodu elle seçin'));return}
@@ -502,13 +534,16 @@ document.addEventListener('click',ev=>{
   else if(a==='export'){download(`calisma-yedek-${today()}.json`,JSON.stringify(S),'application/json');return}
   render();
 });
+document.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.id==='noteInput'){ev.preventDefault();document.querySelector('[data-act=sendnote]').click()}});
 document.addEventListener('change',ev=>{
   const el=ev.target;
-  if(el.dataset.dev){if(el.dataset.dev==='ro')DEV.ro=el.checked;else DEV.code=el.value.trim();saveDev();startSync();render();return}
+  if(el.dataset.dev){if(el.dataset.dev==='who'){DEV.who=el.value;saveDev();render();return}
+    if(el.dataset.dev==='ro')DEV.ro=el.checked;else DEV.code=el.value.trim();saveDev();startSync();render();return}
+  if(el.id==='noteInput')return;
   if(DEV.ro){toast('Bu cihaz izleme modunda');render();return}
   if(el.id==='imp'){const f=el.files[0];if(!f)return;f.text().then(tx=>{try{const o=JSON.parse(tx);if(!o.log||!o.settings)throw 0;
     if(!confirm('Bu cihazdaki kayıtların yerine yedek yüklensin mi?'))return;
-    S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log};fixTimes();save();pushAll();render();toast('Yedek yüklendi')}catch(e){toast('Bu dosya geçerli bir yedek değil')}});return}
+    S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log,notes:o.notes||{}};fixTimes();save();pushAll();render();toast('Yedek yüklendi')}catch(e){toast('Bu dosya geçerli bir yedek değil')}});return}
   if(el.dataset.time){if(!/^\d\d:\d\d$/.test(el.value)){render();return}const[d,k,i]=el.dataset.time.split('.');
     if(i===undefined)S.settings.times[d][k]=el.value;else S.settings.times[d][k][i]=el.value;save();pushSettings();return}
   if(el.dataset.set){const k=el.dataset.set;S.settings[k]=el.type==='number'?Math.max(0,+el.value||0):el.value.trim();save();pushSettings();return}
