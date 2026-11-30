@@ -77,7 +77,7 @@ nav.tabs button.on{color:var(--accent)}
 .field{margin-top:14px} .field>label{display:block;font-size:13px;color:var(--mute);margin-bottom:6px;font-weight:600}
 .stepper{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .stepper .val{min-width:64px;text-align:center;font-size:30px;font-weight:750;font-variant-numeric:tabular-nums}
-input[type=number],input[type=text],select{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);
+input[type=number],input[type=text],input[type=time],select{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);
   background:var(--bg);padding:8px 12px;font-size:16px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .checks{display:flex;flex-direction:column;gap:8px;margin-top:12px}
@@ -126,7 +126,7 @@ input[type=number],input[type=text],select{width:100%;min-height:44px;border-rad
 .heat div.h1{background:color-mix(in srgb,var(--ok) 35%,var(--soft));color:var(--ink)}
 .heat div.h2{background:var(--ok);color:#fff}
 .heat div.now{outline:2px solid var(--accent)}
-.set{display:grid;grid-template-columns:1fr 110px;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.set{display:grid;grid-template-columns:1fr 132px;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .set:last-child{border-bottom:0}
 .toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);
   padding:10px 16px;border-radius:12px;font-weight:600;z-index:100;max-width:90vw;text-align:center;display:flex;align-items:center;gap:14px}
@@ -189,9 +189,12 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 
 /* ---------- durum ---------- */
 const KEY='mmu-calisma-v1';
-const DEF={mathTarget:20,flexTarget:15,readMin:30,friReadMin:90,name:'Muhammed Mustafa',book:''};
-let S={settings:{...DEF},plan:{},log:{}};
-try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log||{}};if(S.settings.name==='Mustafa')S.settings.name=DEF.name}}catch(e){}
+const DEF={mathTarget:20,flexTarget:15,readMin:30,friReadMin:90,name:'Muhammed Mustafa',book:'',
+  times:{sat:{math:'10:30',f:['11:20','14:00','15:00','16:00'],read:'21:00'},sun:{f:['11:00','14:00','15:00','16:00'],prep:'17:00',read:'21:00'}}};
+const fixTimes=()=>{const c=JSON.parse(JSON.stringify(DEF.times)),t=S.settings.times||{};
+  for(const d of ['sat','sun']){const o=t[d]||{};for(const k in c[d]){if(k==='f')c[d].f=c[d].f.map((x,i)=>(o.f||[])[i]||x);else if(o[k])c[d][k]=o[k]}}S.settings.times=c};
+let S={settings:{...DEF},plan:{},log:{}};fixTimes();
+try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log||{}};if(S.settings.name==='Mustafa')S.settings.name=DEF.name;fixTimes()}}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const UI={view:'today',date:today(),week:monday(today()),open:undefined,sel:null};
 
@@ -206,11 +209,12 @@ function sessions(date){
   const rev={id:'rev',a:'17:00',b:'17:40',kind:'rev',fixed:true,title:'Günün tekrarı ve ödevler'};
   if(w<=3) return [rev,math('17:50'),...flexes(['19:15','20:05'],'Yarının dersine hazırlık'),read('21:00',st.readMin)];
   if(w===4) return [rev,math('17:50'),read('20:30',st.friReadMin)];
-  if(w===5) return [math('10:30'),...flexes(['11:20','14:00','15:00','16:00'],'Haftanın eksiği — ders seç'),read('21:00',st.readMin)];
-  return [...flexes(['11:00','14:00','15:00','16:00'],'Eksik ders ya da pazartesiye hazırlık'),
-    {id:'prep',a:'17:00',b:'17:30',kind:'rev',fixed:true,title:'Ödev kontrolü, çanta ve haftalık plan',
+  const T=st.times,byTime=a=>a.sort((x,y)=>x.a.localeCompare(y.a));
+  if(w===5) return byTime([math(T.sat.math),...flexes(T.sat.f,'Haftanın eksiği — ders seç'),read(T.sat.read,st.readMin)]);
+  return byTime([...flexes(T.sun.f,'Eksik ders ya da pazartesiye hazırlık'),
+    {id:'prep',a:T.sun.prep,b:addMin(T.sun.prep,30),kind:'rev',fixed:true,title:'Ödev kontrolü, çanta ve haftalık plan',
      items:['Pazartesinin ödevleri tamam (matematik dahil)','Çanta ve formalar hazır','Yeni haftanın planı yapıldı']},
-    read('21:00',st.readMin)];
+    read(T.sun.read,st.readMin)]);
 }
 const sTitle=s=>s.kind==='read'?`Kitap okuma · ${s.target} dk`:s.kind==='rev'?s.title:
   s.subj?`${SUBJ[s.subj].n} · ${s.target} soru`:'Esnek ders bloğu';
@@ -367,10 +371,16 @@ function vStats(){
 
 function vSettings(){
   const st=S.settings;
+  const tm=(path,l)=>{const[d,k,i]=path.split('.'),v=i===undefined?st.times[d][k]:st.times[d][k][i];
+    return `<div class="set"><label for="t_${path}">${l}</label><input id="t_${path}" type="time" data-time="${path}" value="${v}"></div>`};
   const num=(k,l)=>`<div class="set"><label for="s_${k}">${l}</label><input id="s_${k}" type="number" inputmode="numeric" min="0" data-set="${k}" value="${st[k]}"></div>`;
   return `<div class="top"><div class="grow"><div class="mute small">Veli ve öğrenci</div><h1>Ayarlar</h1></div></div>
     <div class="card"><div class="set"><label for="s_name">Öğrencinin adı</label><input id="s_name" type="text" data-set="name" value="${esc(st.name)}"></div>
     ${num('mathTarget','Günlük matematik sorusu')}${num('flexTarget','Esnek blok soru hedefi')}${num('readMin','Kitap okuma (dk)')}${num('friReadMin','Cuma kitap okuma (dk)')}</div>
+    <h2>Hafta sonu seans saatleri</h2><div class="card"><div class="mute small">Başlangıç saatleri. Ders blokları 40, kontrol ve plan 30 dakikadır.</div>
+    <div style="font-weight:700;margin-top:12px">Cumartesi</div>${tm('sat.math','Matematik')}${[0,1,2,3].map(i=>tm('sat.f.'+i,`${i+1}. ders bloğu`)).join('')}${tm('sat.read','Kitap okuma')}
+    <div style="font-weight:700;margin-top:16px">Pazar</div>${[0,1,2,3].map(i=>tm('sun.f.'+i,`${i+1}. ders bloğu`)).join('')}${tm('sun.prep','Ödev kontrolü ve plan')}${tm('sun.read','Kitap okuma')}
+    <div class="mute small" style="margin-top:10px">Saatleri değiştirdiyseniz takvim hatırlatmalarını yeniden ekleyin; eskilerini Takvim uygulamasından silin.</div></div>
     <h2>Hatırlatmalar</h2><div class="card"><div class="mute small">Seans saatlerini telefonun takvimine ekler; her seanstan 5 dakika önce bildirim gelir. Dosyayı açıp “Tümünü Ekle”ye dokunun. Aynı dosyayı veli telefonuna da ekleyebilirsiniz.</div>
     <button class="btn primary" style="margin-top:12px" data-act="ics">Takvime ekle (.ics)</button></div>
     <h2>Ana ekrana ekleme</h2><div class="card mute small">Safari’de Paylaş düğmesine, sonra “Ana Ekrana Ekle”ye dokunun. Uygulama tam ekran açılır ve internet olmadan da çalışır.</div>
@@ -430,7 +440,9 @@ document.addEventListener('change',ev=>{
   const el=ev.target;
   if(el.id==='imp'){const f=el.files[0];if(!f)return;f.text().then(tx=>{try{const o=JSON.parse(tx);if(!o.log||!o.settings)throw 0;
     if(!confirm('Bu cihazdaki kayıtların yerine yedek yüklensin mi?'))return;
-    S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log};save();render();toast('Yedek yüklendi')}catch(e){toast('Bu dosya geçerli bir yedek değil')}});return}
+    S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log};fixTimes();save();render();toast('Yedek yüklendi')}catch(e){toast('Bu dosya geçerli bir yedek değil')}});return}
+  if(el.dataset.time){if(!/^\d\d:\d\d$/.test(el.value)){render();return}const[d,k,i]=el.dataset.time.split('.');
+    if(i===undefined)S.settings.times[d][k]=el.value;else S.settings.times[d][k][i]=el.value;save();return}
   if(el.dataset.set){const k=el.dataset.set;S.settings[k]=el.type==='number'?Math.max(0,+el.value||0):el.value.trim();save();return}
   const k=el.dataset.inp;if(!k)return;
   if(k==='book'){S.settings.book=el.value.trim();save();return}
