@@ -198,10 +198,41 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const KEY='mmu-calisma-v1';
 const DEF={mathTarget:20,flexTarget:15,readMin:30,friReadMin:90,name:'Muhammed Mustafa',book:'',
   times:{sat:{math:'10:30',f:['11:20','14:00','15:00','16:00'],read:'21:00'},sun:{f:['11:00','14:00','15:00','16:00'],prep:'17:00',read:'21:00'}}};
-const fixTimes=()=>{const c=JSON.parse(JSON.stringify(DEF.times)),t=S.settings.times||{};
-  for(const d of ['sat','sun']){const o=t[d]||{};for(const k in c[d]){if(k==='f')c[d].f=c[d].f.map((x,i)=>(o.f||[])[i]||x);else if(o[k])c[d][k]=o[k]}}S.settings.times=c};
+/* Dışarıdan gelen her veri (eşitleme, yedek, kayıtlı durum) ekrana basılmadan önce buradan geçer:
+   yalnızca beklenen alanlar, beklenen türde ve biçimde kabul edilir. */
+const isObj=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const RE_D=/^\d{4}-\d{2}-\d{2}$/,RE_T=/^([01]\d|2[0-3]):[0-5]\d$/,RE_ID=/^[a-z0-9]{1,24}$/;
+const SIDS=new Set(['rev','math','f1','f2','f3','f4','read','prep']),WHOS=['ogr','baba','anne'];
+const cnum=(v,max=9999)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(max,Math.max(0,v)):undefined};
+const cstr=(v,max)=>typeof v==='string'?v.slice(0,max):'';
+function cleanTimes(t){const c=JSON.parse(JSON.stringify(DEF.times));t=isObj(t)?t:{};
+  for(const d of ['sat','sun']){const o=isObj(t[d])?t[d]:{};for(const k in c[d]){
+    if(k==='f')c[d].f=c[d].f.map((x,i)=>{const v=Array.isArray(o.f)?o.f[i]:null;return RE_T.test(v)?v:x});
+    else if(RE_T.test(o[k]))c[d][k]=o[k]}}return c}
+function sanitize(o){
+  o=isObj(o)?o:{};const st=isObj(o.settings)?o.settings:{},out={settings:{},plan:{},log:{},notes:{}};
+  for(const k of ['mathTarget','flexTarget','readMin','friReadMin'])out.settings[k]=cnum(st[k],500)??DEF[k];
+  out.settings.name=cstr(st.name,60).trim()||DEF.name;out.settings.book=cstr(st.book,120);out.settings.times=cleanTimes(st.times);
+  const P=isObj(o.plan)?o.plan:{},G=isObj(o.log)?o.log:{},N=isObj(o.notes)?o.notes:{};
+  for(const d in P){if(!RE_D.test(d)||!isObj(P[d]))continue;const p={};
+    for(const k in P[d])if(/^f[1-4]$/.test(k)&&Object.hasOwn(SUBJ,P[d][k]))p[k]=P[d][k];out.plan[d]=p}
+  for(const d in G){if(!RE_D.test(d)||!isObj(G[d]))continue;const day={};
+    for(const sid in G[d]){const e=G[d][sid];if(!SIDS.has(sid)||!isObj(e))continue;const c={};
+      if(e.done===true)c.done=true;
+      for(const k of ['n','d','y','min','pages']){const v=e[k]==null||e[k]===''?undefined:cnum(e[k]);if(v!==undefined)c[k]=v}
+      if(typeof e.topic==='string'&&e.topic)c.topic=e.topic.slice(0,80);
+      if(isObj(e.ck)){c.ck={};for(const x in e.ck)if(/^\d{1,2}$/.test(x)&&e.ck[x]===true)c.ck[x]=true}
+      day[sid]=c}
+    out.log[d]=day}
+  for(const d in N){if(!RE_D.test(d)||!isObj(N[d]))continue;const day={};
+    for(const id in N[d]){const n=N[d][id];if(!RE_ID.test(id)||!isObj(n)||typeof n.x!=='string'||!n.x)continue;
+      day[id]={f:WHOS.includes(n.f)?n.f:'ogr',x:n.x.slice(0,500),t:cnum(n.t,9e15)||0}}
+    out.notes[d]=day}
+  return out;
+}
+const fixTimes=()=>{S.settings.times=cleanTimes(S.settings.times)};
 let S={settings:{...DEF},plan:{},log:{},notes:{}};fixTimes();
-try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log||{},notes:o.notes||{}};if(S.settings.name==='Mustafa')S.settings.name=DEF.name;fixTimes()}}catch(e){}
+try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(isObj(o.settings)&&o.settings.name==='Mustafa')o.settings.name=DEF.name;S=sanitize(o)}}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const UI={view:'today',date:today(),week:monday(today()),open:undefined,sel:null};
 
@@ -449,7 +480,7 @@ async function flush(){
 }
 function adopt(data){
   const n0=unread().length;
-  S={settings:{...DEF,...(data.settings||{})},plan:data.plan||{},log:data.log||{},notes:data.notes||{}};fixTimes();save();SYNC.at=new Date();
+  S=sanitize(data);save();SYNC.at=new Date();
   if(unread().length>n0)toast('Yeni not var');
   const ae=document.activeElement;
   if(ae?.id==='noteInput'){const v=ae.value;render();const n=$('noteInput');if(n){n.value=v;n.focus()}}
@@ -543,7 +574,7 @@ document.addEventListener('change',ev=>{
   if(DEV.ro){toast('Bu cihaz izleme modunda');render();return}
   if(el.id==='imp'){const f=el.files[0];if(!f)return;f.text().then(tx=>{try{const o=JSON.parse(tx);if(!o.log||!o.settings)throw 0;
     if(!confirm('Bu cihazdaki kayıtların yerine yedek yüklensin mi?'))return;
-    S={settings:{...DEF,...o.settings},plan:o.plan||{},log:o.log,notes:o.notes||{}};fixTimes();save();pushAll();render();toast('Yedek yüklendi')}catch(e){toast('Bu dosya geçerli bir yedek değil')}});return}
+    S=sanitize(o);save();pushAll();render();toast('Yedek yüklendi')}catch(e){toast('Bu dosya geçerli bir yedek değil')}});return}
   if(el.dataset.time){if(!/^\d\d:\d\d$/.test(el.value)){render();return}const[d,k,i]=el.dataset.time.split('.');
     if(i===undefined)S.settings.times[d][k]=el.value;else S.settings.times[d][k][i]=el.value;save();pushSettings();return}
   if(el.dataset.set){const k=el.dataset.set;S.settings[k]=el.type==='number'?Math.max(0,+el.value||0):el.value.trim();save();pushSettings();return}
